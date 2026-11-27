@@ -1,6 +1,8 @@
 import glob
 import io
 import os
+import re
+import time
 import openpyxl
 import pandas as pd
 import streamlit as st
@@ -150,7 +152,22 @@ logo_path = find_logo_file()
 if "authenticated" not in st.session_state:
   st.session_state.authenticated = False
 
-CORRECT_PASSWORD = "2026"
+# القن السري يُقرأ من إعدادات التطبيق (Secrets) ولا يُكتب في الكود أبداً.
+# في Streamlit Cloud: افتح التطبيق ثم Settings -> Secrets وأضف السطر التالي:
+# APP_PASSWORD = "قنك_السري_هنا"
+try:
+  CORRECT_PASSWORD = st.secrets.get("APP_PASSWORD", "")
+except Exception:
+  CORRECT_PASSWORD = ""
+if not CORRECT_PASSWORD:
+  CORRECT_PASSWORD = os.environ.get("APP_PASSWORD", "")
+
+if not CORRECT_PASSWORD:
+  st.error(
+      "⚠️ لم يتم ضبط القن السري بعد. أضف APP_PASSWORD في إعدادات Secrets"
+      " الخاصة بالتطبيق ثم أعد التشغيل."
+  )
+  st.stop()
 
 if not st.session_state.authenticated:
   st.markdown("<br>", unsafe_allow_html=True)
@@ -190,9 +207,14 @@ if not st.session_state.authenticated:
       if submit_log:
         if pass_input.strip() == CORRECT_PASSWORD:
           st.session_state.authenticated = True
+          st.session_state.login_attempts = 0
           st.success("✓ تم التحقق بنجاح! جاري التوجيه...")
           st.rerun()
         else:
+          attempts = st.session_state.get("login_attempts", 0) + 1
+          st.session_state.login_attempts = attempts
+          if attempts >= 3:
+            time.sleep(min(2 * attempts, 30))
           st.error("❌ القن السري غير صحيح! يرجى التأكد وإعادة المحاولة.")
   st.stop()
 
@@ -204,6 +226,48 @@ def clean_value(val):
   if s.endswith(".0"):
     s = s[:-2]
   return s
+
+
+AR_STRIP_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
+
+
+def normalize_ar(text):
+  """توحيد الحروف العربية وحذف التشكيل لتحسين نتائج البحث."""
+  s = AR_STRIP_RE.sub("", str(text))
+  s = (
+      s.replace("أ", "ا")
+      .replace("إ", "ا")
+      .replace("آ", "ا")
+      .replace("ى", "ي")
+      .replace("ئ", "ي")
+      .replace("ؤ", "و")
+      .replace("ة", "ه")
+  )
+  return s.strip().lower()
+
+
+def to_excel_bytes(df_to_export):
+  out = io.BytesIO()
+  df_to_export.to_excel(out, index=False)
+  return out.getvalue()
+
+
+DERIVED_COLS = ["اسم_الوحدة_المدرسية", "كود_الوحدة_المدرسية"]
+
+
+def save_data(df_to_save):
+  """تسجيل التعديلات في ملف الإكسيل الأصلي حتى لا تضيع عند إعادة التشغيل."""
+  if not detected_file:
+    return False
+  try:
+    df_to_save.drop(
+        columns=[c for c in DERIVED_COLS if c in df_to_save.columns]
+    ).to_excel(detected_file, index=False)
+    load_data.clear()
+    return True
+  except Exception as e:
+    st.error(f"تعذر الحفظ في الملف: {e}")
+    return False
 
 
 def find_excel_file():
@@ -548,7 +612,10 @@ def show_teacher_edit_dialog(ppr_selected):
           df.loc[idx, col_name] = clean_value(val)
 
       st.session_state.df = df
-      st.success("✓ تم حفظ كافة التعديلات وتحديث السجل بنجاح!")
+      if save_data(df):
+        st.success("✓ تم حفظ كافة التعديلات وتسجيلها في ملف قاعدة البيانات!")
+      else:
+        st.warning("✓ تم الحفظ في الجلسة الحالية فقط (تعذرت الكتابة في الملف).")
       st.rerun()
 
 
@@ -863,10 +930,11 @@ with tab_search:
         if "CIN" in df.columns
         else False
     )
-    mask_names = df["NOM_AR"].astype(str).str.contains(
-        query_val, regex=False, na=False
-    ) | df["NOM_FR"].astype(str).str.lower().str.contains(
-        q_clean, regex=False, na=False
+    q_norm = normalize_ar(query_val)
+    mask_names = df["NOM_AR"].map(normalize_ar).str.contains(
+        q_norm, regex=False, na=False
+    ) | df["NOM_FR"].map(normalize_ar).str.contains(
+        q_norm, regex=False, na=False
     )
     res_q = df[mask_ppr | mask_cin | mask_names]
 
@@ -905,6 +973,15 @@ with tab_search:
       }
 
       rendered_q = res_q[cols_to_render].rename(columns=rename_disp_q)
+
+      st.download_button(
+          label="📊 تحميل نتائج البحث (Excel)",
+          data=to_excel_bytes(rendered_q),
+          file_name="Resultats_Recherche.xlsx",
+          mime=(
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          ),
+      )
 
       sel_q = st.dataframe(
           rendered_q,
@@ -1028,7 +1105,10 @@ with tab_edit:
           if COL_UNIT_NAME in df.columns:
             df.loc[match_idx[0], COL_UNIT_NAME] = u_unit_name
           st.session_state.df = df
-          st.success("✓ تم حفظ التعديلات بنجاح!")
+          if save_data(df):
+            st.success("✓ تم حفظ التعديلات وتسجيلها في ملف قاعدة البيانات!")
+          else:
+            st.warning("✓ تم الحفظ في الجلسة الحالية فقط.")
           st.rerun()
     else:
       st.warning("رقم التأجير غير موجود بقاعدة البيانات.")
