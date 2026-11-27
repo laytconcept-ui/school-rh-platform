@@ -108,6 +108,40 @@ st.markdown(
         text-align: center !important;
     }
 
+    /* إخفاء عناصر Streamlit الافتراضية (القائمة، الترويسة، الشعار) */
+    #MainMenu, footer, header[data-testid="stHeader"] {
+        visibility: hidden !important;
+    }
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    [class*="viewerBadge"],
+    [data-testid="manage-app-button"] {
+        display: none !important;
+    }
+    .block-container {
+        padding-top: 2rem !important;
+    }
+
+    /* توحيد لون الأزرار مع الهوية الزرقاء للمنصة */
+    button[kind="primary"],
+    button[kind="primaryFormSubmit"],
+    div[data-testid="stFormSubmitButton"] button,
+    div[data-testid="stButton"] button,
+    div[data-testid="stDownloadButton"] button {
+        background-color: #1B365D !important;
+        border-color: #1B365D !important;
+        color: #FFFFFF !important;
+    }
+    button[kind="primary"]:hover,
+    button[kind="primaryFormSubmit"]:hover,
+    div[data-testid="stFormSubmitButton"] button:hover,
+    div[data-testid="stButton"] button:hover,
+    div[data-testid="stDownloadButton"] button:hover {
+        background-color: #2A5298 !important;
+        border-color: #2A5298 !important;
+        color: #FFFFFF !important;
+    }
+
     @media (max-width: 768px) {
         .kpi-box {
             flex: 1 1 100% !important;
@@ -170,7 +204,6 @@ if not CORRECT_PASSWORD:
   st.stop()
 
 if not st.session_state.authenticated:
-  st.markdown("<br>", unsafe_allow_html=True)
   c_log1, c_log2, c_log3 = st.columns([1, 2, 1])
   with c_log2:
     if logo_path:
@@ -678,8 +711,9 @@ with tab_etab:
     )
 
     # بناء خيارات اللائحة المنسدلة بأسماء المؤسسات
+    ETAB_PLACEHOLDER = "— اختر المؤسسة التعليمية —"
     etab_name_to_code = {}
-    etab_display_options = [""]
+    etab_display_options = [ETAB_PLACEHOLDER]
 
     if COL_INSTITUTION in df.columns and COL_C_ETAB in df.columns:
       unique_etabs = df[[COL_INSTITUTION, COL_C_ETAB]].drop_duplicates()
@@ -696,8 +730,8 @@ with tab_etab:
           etab_display_options.append(display_label)
           etab_name_to_code[display_label] = inst_code
 
-    etab_display_options = [""] + sorted(
-        [opt for opt in etab_display_options if opt]
+    etab_display_options = [ETAB_PLACEHOLDER] + sorted(
+        opt for opt in etab_display_options if opt != ETAB_PLACEHOLDER
     )
 
     etab_dropdown_selected = col_c2.selectbox(
@@ -711,7 +745,7 @@ with tab_etab:
   target_code = ""
   if etab_input:
     target_code = etab_input
-  elif etab_dropdown_selected:
+  elif etab_dropdown_selected != ETAB_PLACEHOLDER:
     target_code = etab_name_to_code.get(etab_dropdown_selected, "")
 
   if target_code:
